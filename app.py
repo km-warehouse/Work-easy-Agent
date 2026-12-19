@@ -126,7 +126,39 @@ st.markdown(
         border: 1px solid #D1D5DB;
         border-radius: 10px;
         padding: 16px;
-        min-height: 290px;
+        min-height: 310px;
+    }
+    .doc-badge {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        color: #9E1B32;
+        background: #FDE8EC;
+        padding: 3px 8px;
+        border-radius: 999px;
+        margin-bottom: 8px;
+    }
+    .doc-title {
+        font-size: 16px;
+        font-weight: 800;
+        color: #111827;
+        margin-bottom: 6px;
+    }
+    .doc-meta {
+        font-size: 12px;
+        color: #6B7280;
+        border-bottom: 1px solid #E5E7EB;
+        padding-bottom: 8px;
+        margin-bottom: 10px;
+    }
+    .slide-box {
+        border: 1px solid #E5E7EB;
+        border-left: 4px solid #9E1B32;
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-bottom: 8px;
+        background: #FAFAFA;
+        font-size: 12.5px;
     }
     .footer-note {
         margin-top: 8px;
@@ -201,46 +233,110 @@ def extract_files(files) -> tuple[str, list[dict]]:
             text = f"[읽기 참고: {exc}]"
         clean = text.strip()
         summaries.append({"파일명": f.name, "추출 글자수": len(clean)})
-        chunks.append(f"[{f.name}]\n{clean[:1200]}")
+        chunks.append(f"[{f.name}]\n{clean[:1500]}")
     return "\n\n".join(chunks), summaries
 
 
-def build_table(prompt_text: str, extracted_text: str) -> pd.DataFrame:
-    nums = [int(n.replace(",", "")) for n in re.findall(r"\d[\d,]{2,}", f"{prompt_text}\n{extracted_text}")[:3]]
-    defaults = [120_000_000, 85_000_000, 45_000_000]
-    while len(nums) < 3:
-        nums.append(defaults[len(nums)])
-    df = pd.DataFrame(
-        [
-            {"항목": "항목 1", "기준금액(원)": nums[0], "비율(%)": 8.5, "비고": "업로드 데이터 반영"},
-            {"항목": "항목 2", "기준금액(원)": nums[1], "비율(%)": 5.0, "비고": "프롬프트 기준 반영"},
-            {"항목": "항목 3", "기준금액(원)": nums[2], "비율(%)": 3.2, "비고": "검토 대상"},
+def extract_ocr_highlights(extracted_text: str) -> dict:
+    if not extracted_text:
+        return {"dates": [], "amounts": [], "snippet": ""}
+    dates = re.findall(r"\b20\d{2}[-./년]\s?\d{1,2}[-./월]\s?\d{1,2}일?\b", extracted_text)[:3]
+    amounts = re.findall(r"(?:USD|KRW|₩|\$)?\s?\d[\d,]{2,}(?:\.\d+)?(?:\s?(?:원|달러|만\s?원))?", extracted_text)[:4]
+    compact = re.sub(r"\s+", " ", extracted_text).strip()
+    return {"dates": dates, "amounts": amounts, "snippet": compact[:260]}
+
+
+def build_trade_table(workflow: str, prompt_text: str, extracted_text: str) -> pd.DataFrame:
+    highlights = extract_ocr_highlights(extracted_text)
+    raw_nums = [
+        int(re.sub(r"[^\d]", "", n))
+        for n in re.findall(r"\d[\d,]{2,}", f"{prompt_text}\n{extracted_text}")
+        if re.sub(r"[^\d]", "", n).isdigit()
+    ]
+    defaults = [150_000_000, 90_000_000, 60_000_000]
+    while len(raw_nums) < 3:
+        raw_nums.append(defaults[len(raw_nums)])
+
+    ocr_tag = "OCR 반영" if extracted_text else "기본 틀"
+    if workflow == "데이터 표 생성":
+        rows = [
+            {"구분": "단기수출보험(일반)", "대상국가/바이어": "미국 / 바이어 A", "수출금액(원)": raw_nums[0], "부보율(%)": 95.0, "예상보험료(원)": int(raw_nums[0] * 0.0085), "비고": ocr_tag},
+            {"구분": "수출신용보증(선적전)", "대상국가/바이어": "베트남 / 바이어 B", "수출금액(원)": raw_nums[1], "부보율(%)": 90.0, "예상보험료(원)": int(raw_nums[1] * 0.0110), "비고": ocr_tag},
+            {"구분": "중장기수출보험", "대상국가/바이어": "독일 / 바이어 C", "수출금액(원)": raw_nums[2], "부보율(%)": 85.0, "예상보험료(원)": int(raw_nums[2] * 0.0135), "비고": ocr_tag},
         ]
-    )
-    df["산출액(원)"] = (df["기준금액(원)"] * df["비율(%)"] / 100.0).round(0).astype(int)
-    return df
+    elif workflow == "서류 접수":
+        date_val = highlights["dates"][0] if highlights["dates"] else datetime.now().strftime("%Y-%m-%d")
+        rows = [
+            {"접수번호": "KS-2026-001", "서류구분": "상업송장(CI) / 포장명세서(PL)", "기준금액(원)": raw_nums[0], "검증상태": "OCR 대조완료" if extracted_text else "대기", "접수일": date_val, "비고": "필수기재 확인"},
+            {"접수번호": "KS-2026-002", "서류구분": "선하증권(B/L) 또는 항공화물운송장", "기준금액(원)": raw_nums[1], "검증상태": "OCR 확인필요" if extracted_text else "대기", "접수일": date_val, "비고": "선적일 일치 점검"},
+            {"접수번호": "KS-2026-003", "서류구분": "사업자등록증 / 신용조사서", "기준금액(원)": raw_nums[2], "검증상태": "검토중", "접수일": date_val, "비고": "내부 포털 연계용"},
+        ]
+    else:
+        rows = [
+            {"항목": "인수심사 대상 금액", "기준금액(원)": raw_nums[0], "비율(%)": 95.0, "산출액(원)": int(raw_nums[0] * 0.95), "비고": ocr_tag},
+            {"항목": "한도 산정 기준액", "기준금액(원)": raw_nums[1], "비율(%)": 80.0, "산출액(원)": int(raw_nums[1] * 0.80), "비고": "프롬프트 반영"},
+            {"항목": "예상 자기부담/유보액", "기준금액(원)": raw_nums[2], "비율(%)": 5.0, "산출액(원)": int(raw_nums[2] * 0.05), "비고": "리스크 점검"},
+        ]
+    return pd.DataFrame(rows)
 
 
-def make_excel(df: pd.DataFrame, workflow: str, prompt_text: str) -> bytes:
+def build_template_sections(workflow: str, prompt_text: str, extracted_text: str) -> list[tuple[str, str]]:
+    h = extract_ocr_highlights(extracted_text)
+    ocr_summary = h["snippet"] if h["snippet"] else "업로드된 OCR/문서 원문이 없습니다. 샘플 무역보험 양식 기준으로 작성됩니다."
+    amt_summary = ", ".join(h["amounts"]) if h["amounts"] else "미검출(기본 산정치 적용)"
+    date_summary = ", ".join(h["dates"]) if h["dates"] else datetime.now().strftime("%Y-%m-%d")
+
+    if workflow == "보고서 자동 작성":
+        return [
+            ("1. 안건 개요", f"{COMPANY_NAME} 수출보험·보증 검토 보고서 | 요청: {prompt_text}"),
+            ("2. OCR/서류 추출 요약", f"감지 일자: {date_summary} / 감지 금액: {amt_summary} / 원문 발췌: {ocr_summary}"),
+            ("3. 리스크 및 인수 의견", "바이어 결제이력, 국가 신용등급, 선적서류 정합성 확인 후 한도 승인 권고."),
+        ]
+    if workflow == "데이터 표 생성":
+        return [
+            ("1. 산출 기준", f"무역보험 한도·보험료 비교표 | 요청: {prompt_text}"),
+            ("2. OCR 데이터 연계", f"추출 금액: {amt_summary} / 발췌: {ocr_summary}"),
+            ("3. 활용 메모", "Excel 시트(인수표·OCR_원문·메타정보)에서 부보율 및 환율 시나리오 조정 가능."),
+        ]
+    return [
+        ("1. 서류 접수 요약", f"무역보험 청구·심사 서류 체크리스트 | 요청: {prompt_text}"),
+        ("2. OCR 인식 대조", f"일자: {date_summary} / 금액: {amt_summary} / 내용: {ocr_summary}"),
+        ("3. 접수 처리 방침", "누락 서류 보완 여부를 확인한 뒤 우측 '접수하기' 버튼으로 접수 이력을 기록합니다."),
+    ]
+
+
+def make_excel(df: pd.DataFrame, workflow: str, prompt_text: str, extracted_text: str) -> bytes:
     buf = io.BytesIO()
+    sections = build_template_sections(workflow, prompt_text, extracted_text)
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        df.to_excel(writer, index=False, sheet_name="데이터표")
+        df.to_excel(writer, index=False, sheet_name="무역보험_표")
+        pd.DataFrame([{"섹션": k, "내용": v} for k, v in sections]).to_excel(
+            writer, index=False, sheet_name="표준양식_요약"
+        )
         pd.DataFrame(
             [
-                {"구분": "회사명", "내용": COMPANY_NAME},
-                {"구분": "에이전트", "내용": AGENT_NAME},
-                {"구분": "워크플로우", "내용": workflow},
-                {"구분": "프롬프트", "내용": prompt_text},
+                {
+                    "회사명": COMPANY_NAME,
+                    "에이전트": AGENT_NAME,
+                    "워크플로우": workflow,
+                    "프롬프트": prompt_text,
+                    "OCR_원문": extracted_text if extracted_text else "(추출된 텍스트 없음)",
+                }
             ]
-        ).to_excel(writer, index=False, sheet_name="정보")
+        ).to_excel(writer, index=False, sheet_name="OCR_원문")
     return buf.getvalue()
 
 
 def make_docx(workflow: str, prompt_text: str, extracted_text: str, df: pd.DataFrame) -> bytes:
     doc = Document()
-    doc.add_heading(f"{COMPANY_NAME} - {AGENT_NAME} ({workflow})", level=1)
-    doc.add_paragraph(f"요청 내용: {prompt_text}")
-    doc.add_paragraph(extracted_text[:1200] if extracted_text else "업로드된 파일이 없습니다.")
+    doc.add_heading(f"{COMPANY_NAME} · {AGENT_NAME} — {workflow} 표준양식", level=1)
+    doc.add_paragraph(f"작성일: {datetime.now().strftime('%Y-%m-%d %H:%M')} | 요청: {prompt_text}")
+
+    for title, body in build_template_sections(workflow, prompt_text, extracted_text):
+        doc.add_heading(title, level=2)
+        doc.add_paragraph(body)
+
+    doc.add_heading("관련 데이터 표", level=2)
     tbl = doc.add_table(rows=1, cols=len(df.columns))
     for i, c in enumerate(df.columns):
         tbl.rows[0].cells[i].text = str(c)
@@ -248,6 +344,9 @@ def make_docx(workflow: str, prompt_text: str, extracted_text: str, df: pd.DataF
         cells = tbl.add_row().cells
         for i, c in enumerate(df.columns):
             cells[i].text = str(r[c])
+
+    doc.add_heading("OCR 추출 원문", level=2)
+    doc.add_paragraph(extracted_text[:2500] if extracted_text else "업로드된 파일이 없습니다.")
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -256,20 +355,66 @@ def make_docx(workflow: str, prompt_text: str, extracted_text: str, df: pd.DataF
 def make_pptx(workflow: str, prompt_text: str, df: pd.DataFrame, extracted_text: str = "") -> bytes:
     prs = Presentation()
     s1 = prs.slides.add_slide(prs.slide_layouts[0])
-    s1.shapes.title.text = f"{AGENT_NAME} - {workflow}"
-    s1.placeholders[1].text = f"{COMPANY_NAME} | {datetime.now().strftime('%Y-%m-%d')}"
+    s1.shapes.title.text = f"{AGENT_NAME} · {workflow}"
+    s1.placeholders[1].text = f"{COMPANY_NAME} 무역보험 표준 템플릿 | {datetime.now().strftime('%Y-%m-%d')}"
+
     s2 = prs.slides.add_slide(prs.slide_layouts[1])
-    s2.shapes.title.text = "요약"
+    s2.shapes.title.text = "핵심 검토 및 OCR 요약"
     tf = s2.placeholders[1].text_frame
-    tf.text = f"요청: {prompt_text}"
-    p = tf.add_paragraph()
-    p.text = f"합계: {int(df['산출액(원)'].sum()):,}원"
-    if extracted_text:
-        p2 = tf.add_paragraph()
-        p2.text = f"추출 텍스트 요약: {extracted_text[:300]}"
+    sections = build_template_sections(workflow, prompt_text, extracted_text)
+    tf.text = f"{sections[0][0]}: {sections[0][1]}"
+    for title, body in sections[1:]:
+        p = tf.add_paragraph()
+        p.text = f"{title}: {body[:220]}"
+
+    s3 = prs.slides.add_slide(prs.slide_layouts[1])
+    s3.shapes.title.text = "산출 데이터 및 OCR 원문 발췌"
+    tf3 = s3.placeholders[1].text_frame
+    tf3.text = f"총 {len(df)}개 항목 반영 (요청: {prompt_text[:120]})"
+    p_ocr = tf3.add_paragraph()
+    p_ocr.text = f"OCR 원문: {extracted_text[:600]}" if extracted_text else "OCR 원문: 업로드된 파일 없음"
+
     buf = io.BytesIO()
     prs.save(buf)
     return buf.getvalue()
+
+
+def generate_keyword_reply(user_msg: str, workflow: str, chosen_fmt: str, extracted_text: str) -> str:
+    msg = user_msg.strip()
+    lower = msg.lower()
+    ocr_status = "OCR 텍스트가 반영되어 있습니다." if extracted_text else "아직 업로드된 OCR 텍스트가 없어 기본 무역보험 틀로 구성했습니다."
+
+    if any(k in lower for k in ["도움", "사용법", "뭐 할 수", "가이드"]):
+        return (
+            f"**{AGENT_NAME} 안내:** `한도`, `보험료`, `서류`, `보고서`, `표`, `OCR`, `수정` 키워드를 넣어 요청해 보세요. "
+            f"현재 **{workflow}** / **{chosen_fmt}** 기준으로 산출물이 갱신됩니다."
+        )
+    if any(k in msg for k in ["한도", "보험료", "부보율", "산출"]):
+        return (
+            f"**[{workflow}]** 무역보험 한도·보험료 관점으로 **{chosen_fmt}** 틀을 갱신했습니다. "
+            f"부보율·결제조건을 함께 적으시면 표 비고와 요약에 반영됩니다. ({ocr_status})"
+        )
+    if any(k in msg for k in ["서류", "접수", "선적", "송장", "b/l", "bl", "신용장"]):
+        return (
+            f"**[{workflow}]** 선적·심사 서류 기준으로 체크리스트를 맞췄습니다. "
+            f"OCR 인식 결과를 확인하신 뒤 **접수하기** 버튼으로 접수 이력을 남길 수 있습니다. ({ocr_status})"
+        )
+    if any(k in msg for k in ["보고서", "검토서", "초안"]):
+        return (
+            f"**[{workflow}]** 무역보험 검토 보고서 구조(개요·OCR 요약·리스크 의견)로 **{chosen_fmt}** 미리보기를 업데이트했습니다. ({ocr_status})"
+        )
+    if any(k in lower for k in ["표", "엑셀", "excel", "ppt", "워드", "word", "ocr"]):
+        return (
+            f"**[{workflow}]** 요청하신 키워드(`{msg[:30]}`)를 반영해 **{chosen_fmt}** 미리보기와 다운로드 파일(OCR 포함)을 갱신했습니다."
+        )
+    if any(k in msg for k in ["수정", "바꿔", "고쳐", "추가", "요약"]):
+        return (
+            f"**[{workflow}]** 수정 지시를 반영해 **{chosen_fmt}** 미리보기 문구와 산출물을 다시 구성했습니다. ({ocr_status})"
+        )
+    return (
+        f"**[{workflow}]** “{msg[:60]}” 내용을 확인해 **{chosen_fmt}** 표준 틀에 반영했습니다. "
+        f"구체적인 부보율·국가·서류명을 추가하면 더 정교하게 맞출 수 있습니다. ({ocr_status})"
+    )
 
 
 if "messages" not in st.session_state:
@@ -278,12 +423,12 @@ if "messages" not in st.session_state:
             "role": "assistant",
             "content": (
                 f"안녕하세요. **{COMPANY_NAME}** **{AGENT_NAME}**입니다. "
-                "원하시는 업무 워크플로우와 파일을 선택한 뒤 작성·표 생성·수정 내용을 입력해 주세요."
+                "워크플로우를 선택하고 파일을 올리신 뒤 **한도, 보험료, 서류, 보고서, 표, OCR** 등 키워드로 대화해 보세요."
             ),
         }
     ]
 if "last_prompt" not in st.session_state:
-    st.session_state.last_prompt = "업로드한 자료를 바탕으로 기존 양식에 맞춰 정리해 주세요."
+    st.session_state.last_prompt = "무역보험 표준 양식에 맞춰 업로드 자료를 정리해 주세요."
 if "selected_format" not in st.session_state:
     st.session_state.selected_format = "Excel 형식"
 if "submissions" not in st.session_state:
@@ -315,7 +460,8 @@ with st.sidebar:
     )
 
 extracted_text, summaries = extract_files(uploaded_files)
-df = build_table(st.session_state.last_prompt, extracted_text)
+df = build_trade_table(selected_workflow, st.session_state.last_prompt, extracted_text)
+sections = build_template_sections(selected_workflow, st.session_state.last_prompt, extracted_text)
 
 col_chat, col_preview = st.columns([1.15, 1.0], gap="large")
 
@@ -336,16 +482,22 @@ with col_chat:
     with st.form("prompt_form", clear_on_submit=True):
         prompt_val = st.text_area(
             "프롬프트 입력",
-            placeholder="작성·표 생성·수정 요청을 입력하세요.",
+            placeholder="예: 단기수출보험 한도 표 만들어줘 / 선적서류 OCR 검토해줘",
             height=80,
             label_visibility="collapsed",
         )
         submitted = st.form_submit_button("보내기", use_container_width=True)
 
     if submitted and prompt_val.strip():
-        st.session_state.last_prompt = prompt_val.strip()
-        st.session_state.messages.append({"role": "user", "content": prompt_val.strip()})
-        reply = f"**[{selected_workflow}]** 요청을 반영해 미리보기와 산출물을 갱신했습니다."
+        clean_prompt = prompt_val.strip()
+        st.session_state.last_prompt = clean_prompt
+        st.session_state.messages.append({"role": "user", "content": clean_prompt})
+        reply = generate_keyword_reply(
+            clean_prompt,
+            selected_workflow,
+            st.session_state.selected_format,
+            extracted_text,
+        )
         st.session_state.messages.append({"role": "assistant", "content": reply})
         st.rerun()
 
@@ -361,32 +513,38 @@ with col_preview:
     st.session_state.selected_format = chosen_fmt
 
     st.markdown('<div class="preview-card">', unsafe_allow_html=True)
+    st.markdown(
+        f'<span class="doc-badge">{selected_workflow} · {chosen_fmt}</span>'
+        f'<div class="doc-title">{COMPANY_NAME} {AGENT_NAME} 표준 틀 미리보기</div>'
+        f'<div class="doc-meta">요청: {st.session_state.last_prompt}</div>',
+        unsafe_allow_html=True,
+    )
+
     if chosen_fmt == "Excel 형식":
         st.dataframe(df, use_container_width=True, hide_index=True)
-        dl_bytes = make_excel(df, selected_workflow, st.session_state.last_prompt)
-        dl_name = f"{COMPANY_NAME}_{AGENT_NAME}.xlsx"
+        st.caption(f"포함 시트: 무역보험_표, 표준양식_요약, OCR_원문 ({len(extracted_text)}자 반영)")
+        dl_bytes = make_excel(df, selected_workflow, st.session_state.last_prompt, extracted_text)
+        dl_name = f"{COMPANY_NAME}_{AGENT_NAME}_{selected_workflow}.xlsx"
         dl_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         footer_text = "해당 파일은 Excel에서 열 수 있습니다. 데이터 표 생성 업무에 추천드립니다."
     elif chosen_fmt == "Word 형식":
-        st.markdown(
-            f"<div><b>워크플로우:</b> {selected_workflow}</div>"
-            f"<div style='margin-top:6px;'><b>요청 내용:</b> {st.session_state.last_prompt}</div>"
-            f"<div style='margin-top:8px;'>{(extracted_text[:450] + '...') if extracted_text else '업로드된 파일 내용이 없습니다.'}</div>",
-            unsafe_allow_html=True,
-        )
+        for title, body in sections:
+            st.markdown(f"<div class='slide-box'><b>{title}</b><br>{body}</div>", unsafe_allow_html=True)
+        if extracted_text:
+            st.caption(f"OCR 발췌: {extracted_text[:240]}...")
         dl_bytes = make_docx(selected_workflow, st.session_state.last_prompt, extracted_text, df)
-        dl_name = f"{COMPANY_NAME}_{AGENT_NAME}.docx"
+        dl_name = f"{COMPANY_NAME}_{AGENT_NAME}_{selected_workflow}.docx"
         dl_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         footer_text = "해당 파일은 Word에서 열 수 있습니다. 보고서 자동 작성, 서류 접수 업무에 추천드립니다."
     else:
-        st.markdown(
-            f"<div><b>슬라이드 제목:</b> {AGENT_NAME} - {selected_workflow}</div>"
-            f"<div style='margin-top:6px;'><b>요청 내용:</b> {st.session_state.last_prompt}</div>"
-            f"<div style='margin-top:8px;'><b>산출액 합계:</b> {int(df['산출액(원)'].sum()):,}원</div>",
-            unsafe_allow_html=True,
-        )
+        for idx, (title, body) in enumerate(sections, start=1):
+            st.markdown(
+                f"<div class='slide-box'><b>슬라이드 {idx} · {title}</b><br>{body[:180]}</div>",
+                unsafe_allow_html=True,
+            )
+        st.caption(f"OCR 반영 상태: {'완료' if extracted_text else '대기(샘플 기준)'}")
         dl_bytes = make_pptx(selected_workflow, st.session_state.last_prompt, df, extracted_text)
-        dl_name = f"{COMPANY_NAME}_{AGENT_NAME}.pptx"
+        dl_name = f"{COMPANY_NAME}_{AGENT_NAME}_{selected_workflow}.pptx"
         dl_mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         footer_text = "해당 파일은 PPT에서 열 수 있습니다. 보고서 자동 작성 업무에 추천드립니다."
     st.markdown("</div>", unsafe_allow_html=True)
@@ -402,7 +560,15 @@ with col_preview:
             st.markdown('<div class="submit-btn">', unsafe_allow_html=True)
             if st.button("접수하기", type="primary", use_container_width=True):
                 st.session_state.submissions.append(
-                    {"시각": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "형식": chosen_fmt}
+                    {
+                        "시각": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "형식": chosen_fmt,
+                        "OCR포함": bool(extracted_text),
+                    }
                 )
                 st.success("접수가 완료되었습니다.")
             st.markdown("</div>", unsafe_allow_html=True)
+
+    if st.session_state.submissions:
+        with st.expander(f"접수 이력 ({len(st.session_state.submissions)}건)"):
+            st.dataframe(pd.DataFrame(st.session_state.submissions), use_container_width=True, hide_index=True)
