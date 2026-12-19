@@ -4,7 +4,7 @@ from datetime import datetime
 import pandas as pd
 import streamlit as st
 from docx import Document
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 import pytesseract
 from pptx import Presentation
 from pypdf import PdfReader
@@ -116,50 +116,6 @@ st.markdown(
         font-weight: 700;
         transition: all 0.25s ease;
     }
-    @keyframes slideFlow {
-        0% { opacity: 0; transform: translateX(18px); }
-        100% { opacity: 1; transform: translateX(0); }
-    }
-    .preview-card {
-        animation: slideFlow 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-        background-color: #FFFFFF;
-        border: 1px solid #D1D5DB;
-        border-radius: 10px;
-        padding: 16px;
-        min-height: 310px;
-    }
-    .doc-badge {
-        display: inline-block;
-        font-size: 11px;
-        font-weight: 700;
-        color: #9E1B32;
-        background: #FDE8EC;
-        padding: 3px 8px;
-        border-radius: 999px;
-        margin-bottom: 8px;
-    }
-    .doc-title {
-        font-size: 16px;
-        font-weight: 800;
-        color: #111827;
-        margin-bottom: 6px;
-    }
-    .doc-meta {
-        font-size: 12px;
-        color: #6B7280;
-        border-bottom: 1px solid #E5E7EB;
-        padding-bottom: 8px;
-        margin-bottom: 10px;
-    }
-    .slide-box {
-        border: 1px solid #E5E7EB;
-        border-left: 4px solid #9E1B32;
-        border-radius: 8px;
-        padding: 10px 12px;
-        margin-bottom: 8px;
-        background: #FAFAFA;
-        font-size: 12.5px;
-    }
     .footer-note {
         margin-top: 8px;
         font-size: 12.5px;
@@ -241,7 +197,10 @@ def extract_ocr_highlights(extracted_text: str) -> dict:
     if not extracted_text:
         return {"dates": [], "amounts": [], "snippet": ""}
     dates = re.findall(r"\b20\d{2}[-./년]\s?\d{1,2}[-./월]\s?\d{1,2}일?\b", extracted_text)[:3]
-    amounts = re.findall(r"(?:USD|KRW|₩|\$)?\s?\d[\d,]{2,}(?:\.\d+)?(?:\s?(?:원|달러|만\s?원))?", extracted_text)[:4]
+    amounts = re.findall(
+        r"(?:USD|KRW|₩|\$)?\s?\d[\d,]{2,}(?:\.\d+)?(?:\s?(?:원|달러|만\s?원))?",
+        extracted_text,
+    )[:4]
     compact = re.sub(r"\s+", " ", extracted_text).strip()
     return {"dates": dates, "amounts": amounts, "snippet": compact[:260]}
 
@@ -260,49 +219,234 @@ def build_trade_table(workflow: str, prompt_text: str, extracted_text: str) -> p
     ocr_tag = "OCR 반영" if extracted_text else "기본 틀"
     if workflow == "데이터 표 생성":
         rows = [
-            {"구분": "단기수출보험(일반)", "대상국가/바이어": "미국 / 바이어 A", "수출금액(원)": raw_nums[0], "부보율(%)": 95.0, "예상보험료(원)": int(raw_nums[0] * 0.0085), "비고": ocr_tag},
-            {"구분": "수출신용보증(선적전)", "대상국가/바이어": "베트남 / 바이어 B", "수출금액(원)": raw_nums[1], "부보율(%)": 90.0, "예상보험료(원)": int(raw_nums[1] * 0.0110), "비고": ocr_tag},
-            {"구분": "중장기수출보험", "대상국가/바이어": "독일 / 바이어 C", "수출금액(원)": raw_nums[2], "부보율(%)": 85.0, "예상보험료(원)": int(raw_nums[2] * 0.0135), "비고": ocr_tag},
+            {
+                "구분": "단기수출보험(일반)",
+                "대상국가/바이어": "미국 / 바이어 A",
+                "수출금액(원)": raw_nums[0],
+                "부보율(%)": 95.0,
+                "예상보험료(원)": int(raw_nums[0] * 0.0085),
+                "비고": ocr_tag,
+            },
+            {
+                "구분": "수출신용보증(선적전)",
+                "대상국가/바이어": "베트남 / 바이어 B",
+                "수출금액(원)": raw_nums[1],
+                "부보율(%)": 90.0,
+                "예상보험료(원)": int(raw_nums[1] * 0.0110),
+                "비고": ocr_tag,
+            },
+            {
+                "구분": "중장기수출보험",
+                "대상국가/바이어": "독일 / 바이어 C",
+                "수출금액(원)": raw_nums[2],
+                "부보율(%)": 85.0,
+                "예상보험료(원)": int(raw_nums[2] * 0.0135),
+                "비고": ocr_tag,
+            },
         ]
     elif workflow == "서류 접수":
         date_val = highlights["dates"][0] if highlights["dates"] else datetime.now().strftime("%Y-%m-%d")
         rows = [
-            {"접수번호": "KS-2026-001", "서류구분": "상업송장(CI) / 포장명세서(PL)", "기준금액(원)": raw_nums[0], "검증상태": "OCR 대조완료" if extracted_text else "대기", "접수일": date_val, "비고": "필수기재 확인"},
-            {"접수번호": "KS-2026-002", "서류구분": "선하증권(B/L) 또는 항공화물운송장", "기준금액(원)": raw_nums[1], "검증상태": "OCR 확인필요" if extracted_text else "대기", "접수일": date_val, "비고": "선적일 일치 점검"},
-            {"접수번호": "KS-2026-003", "서류구분": "사업자등록증 / 신용조사서", "기준금액(원)": raw_nums[2], "검증상태": "검토중", "접수일": date_val, "비고": "내부 포털 연계용"},
+            {
+                "접수번호": "KS-2026-001",
+                "서류구분": "상업송장(CI) / 포장명세서(PL)",
+                "기준금액(원)": raw_nums[0],
+                "검증상태": "OCR 대조완료" if extracted_text else "대기",
+                "접수일": date_val,
+                "비고": "필수기재 확인",
+            },
+            {
+                "접수번호": "KS-2026-002",
+                "서류구분": "선하증권(B/L) / 항공화물운송장",
+                "기준금액(원)": raw_nums[1],
+                "검증상태": "OCR 확인필요" if extracted_text else "대기",
+                "접수일": date_val,
+                "비고": "선적일 일치 점검",
+            },
+            {
+                "접수번호": "KS-2026-003",
+                "서류구분": "사업자등록증 / 신용조사서",
+                "기준금액(원)": raw_nums[2],
+                "검증상태": "검토중",
+                "접수일": date_val,
+                "비고": "내부 포털 연계용",
+            },
         ]
     else:
         rows = [
-            {"항목": "인수심사 대상 금액", "기준금액(원)": raw_nums[0], "비율(%)": 95.0, "산출액(원)": int(raw_nums[0] * 0.95), "비고": ocr_tag},
-            {"항목": "한도 산정 기준액", "기준금액(원)": raw_nums[1], "비율(%)": 80.0, "산출액(원)": int(raw_nums[1] * 0.80), "비고": "프롬프트 반영"},
-            {"항목": "예상 자기부담/유보액", "기준금액(원)": raw_nums[2], "비율(%)": 5.0, "산출액(원)": int(raw_nums[2] * 0.05), "비고": "리스크 점검"},
+            {
+                "항목": "인수심사 대상 금액",
+                "기준금액(원)": raw_nums[0],
+                "비율(%)": 95.0,
+                "산출액(원)": int(raw_nums[0] * 0.95),
+                "비고": ocr_tag,
+            },
+            {
+                "항목": "한도 산정 기준액",
+                "기준금액(원)": raw_nums[1],
+                "비율(%)": 80.0,
+                "산출액(원)": int(raw_nums[1] * 0.80),
+                "비고": "프롬프트 반영",
+            },
+            {
+                "항목": "예상 자기부담/유보액",
+                "기준금액(원)": raw_nums[2],
+                "비율(%)": 5.0,
+                "산출액(원)": int(raw_nums[2] * 0.05),
+                "비고": "리스크 점검",
+            },
         ]
     return pd.DataFrame(rows)
 
 
 def build_template_sections(workflow: str, prompt_text: str, extracted_text: str) -> list[tuple[str, str]]:
     h = extract_ocr_highlights(extracted_text)
-    ocr_summary = h["snippet"] if h["snippet"] else "업로드된 OCR/문서 원문이 없습니다. 샘플 무역보험 양식 기준으로 작성됩니다."
+    ocr_summary = (
+        h["snippet"]
+        if h["snippet"]
+        else "업로드된 OCR/문서 원문이 없습니다. 샘플 무역보험 양식 기준으로 작성됩니다."
+    )
     amt_summary = ", ".join(h["amounts"]) if h["amounts"] else "미검출(기본 산정치 적용)"
     date_summary = ", ".join(h["dates"]) if h["dates"] else datetime.now().strftime("%Y-%m-%d")
 
     if workflow == "보고서 자동 작성":
         return [
             ("1. 안건 개요", f"{COMPANY_NAME} 수출보험·보증 검토 보고서 | 요청: {prompt_text}"),
-            ("2. OCR/서류 추출 요약", f"감지 일자: {date_summary} / 감지 금액: {amt_summary} / 원문 발췌: {ocr_summary}"),
+            (
+                "2. OCR/서류 추출 요약",
+                f"감지 일자: {date_summary} / 감지 금액: {amt_summary} / 원문 발췌: {ocr_summary}",
+            ),
             ("3. 리스크 및 인수 의견", "바이어 결제이력, 국가 신용등급, 선적서류 정합성 확인 후 한도 승인 권고."),
         ]
     if workflow == "데이터 표 생성":
         return [
             ("1. 산출 기준", f"무역보험 한도·보험료 비교표 | 요청: {prompt_text}"),
             ("2. OCR 데이터 연계", f"추출 금액: {amt_summary} / 발췌: {ocr_summary}"),
-            ("3. 활용 메모", "Excel 시트(인수표·OCR_원문·메타정보)에서 부보율 및 환율 시나리오 조정 가능."),
+            ("3. 활용 메모", "Excel 시트(무역보험_표·표준양식_요약·OCR_원문)에서 부보율 및 환율 시나리오 조정 가능."),
         ]
     return [
         ("1. 서류 접수 요약", f"무역보험 청구·심사 서류 체크리스트 | 요청: {prompt_text}"),
         ("2. OCR 인식 대조", f"일자: {date_summary} / 금액: {amt_summary} / 내용: {ocr_summary}"),
         ("3. 접수 처리 방침", "누락 서류 보완 여부를 확인한 뒤 우측 '접수하기' 버튼으로 접수 이력을 기록합니다."),
     ]
+
+
+def _load_font(size: int):
+    candidates = [
+        "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
+        "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        "malgun.ttf",
+    ]
+    for path in candidates:
+        try:
+            return ImageFont.truetype(path, size=size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+@st.cache_data(show_spinner=False)
+def render_preview_image(
+    fmt: str,
+    workflow: str,
+    prompt_text: str,
+    table_records: list[dict],
+    table_columns: list[str],
+    sections: list[tuple[str, str]],
+    extracted_text: str,
+) -> bytes:
+    df = pd.DataFrame(table_records, columns=table_columns)
+    font_title = _load_font(22)
+    font_body = _load_font(15)
+    font_small = _load_font(13)
+
+    if fmt == "Excel 형식":
+        w, h = 920, 520
+        img = Image.new("RGB", (w, h), "#F8FAFC")
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([0, 0, w, 54], fill="#1D6F42")
+        draw.text((24, 15), f"EXCEL 미리보기 · {workflow}", fill="#FFFFFF", font=font_title)
+
+        for idx, sheet in enumerate(["무역보험_표", "표준양식_요약", "OCR_원문"]):
+            x0 = 24 + idx * 155
+            bg = "#FFFFFF" if idx == 0 else "#E2E8F0"
+            draw.rectangle([x0, h - 42, x0 + 148, h - 8], fill=bg, outline="#CBD5E1")
+            draw.text((x0 + 14, h - 33), sheet, fill="#0F172A", font=font_small)
+
+        cols = list(df.columns[:5])
+        col_w = (w - 48) // max(len(cols), 1)
+        y = 76
+        draw.rectangle([24, y, w - 24, y + 38], fill="#E6F4EA", outline="#94A3B8")
+        for i, c in enumerate(cols):
+            draw.text((32 + i * col_w, y + 10), str(c)[:14], fill="#14532D", font=font_small)
+        y += 38
+        for _, row in df.head(5).iterrows():
+            draw.rectangle([24, y, w - 24, y + 42], fill="#FFFFFF", outline="#CBD5E1")
+            for i, c in enumerate(cols):
+                draw.text((32 + i * col_w, y + 12), str(row[c])[:16], fill="#1F2937", font=font_small)
+            y += 42
+
+        ocr_note = f"OCR 반영: {len(extracted_text)}자" if extracted_text else "OCR 대기(기본 틀)"
+        draw.text(
+            (24, y + 14),
+            f"요청: {prompt_text[:65]}  |  {ocr_note}",
+            fill="#475569",
+            font=font_small,
+        )
+
+    elif fmt == "Word 형식":
+        w, h = 760, 560
+        img = Image.new("RGB", (w, h), "#E5E7EB")
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([48, 24, w - 48, h - 24], fill="#FFFFFF", outline="#CBD5E1", width=2)
+        draw.rectangle([48, 24, w - 48, 34], fill="#2B579A")
+        draw.text((76, 54), f"{COMPANY_NAME} · {AGENT_NAME}", fill="#2B579A", font=font_small)
+        draw.text((76, 80), f"{workflow} 표준 보고서", fill="#111827", font=font_title)
+        draw.line([76, 118, w - 76, 118], fill="#CBD5E1", width=2)
+
+        y = 136
+        for title, body in sections[:3]:
+            draw.text((76, y), title, fill="#1E3A8A", font=font_body)
+            y += 26
+            wrapped = [body[i : i + 58] for i in range(0, min(len(body), 174), 58)]
+            for line in wrapped:
+                draw.text((88, y), line, fill="#374151", font=font_small)
+                y += 22
+            y += 12
+
+        if extracted_text:
+            draw.text(
+                (76, h - 68),
+                f"OCR 원문 발췌: {extracted_text[:72]}...",
+                fill="#6B7280",
+                font=font_small,
+            )
+
+    else:
+        w, h = 920, 520
+        img = Image.new("RGB", (w, h), "#1F2328")
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([36, 32, w - 36, h - 64], fill="#FFFFFF")
+        draw.rectangle([36, 32, 260, h - 64], fill="#9E1B32")
+        draw.text((58, 72), AGENT_NAME, fill="#FFFFFF", font=font_title)
+        draw.text((58, 108), workflow, fill="#FDE8EC", font=font_body)
+        draw.text((58, h - 108), datetime.now().strftime("%Y-%m-%d"), fill="#FCE7F3", font=font_small)
+
+        y = 66
+        for idx, (title, body) in enumerate(sections[:3], start=1):
+            draw.rectangle([288, y, w - 64, y + 104], fill="#F8FAFC", outline="#E2E8F0")
+            draw.text((306, y + 12), f"SLIDE {idx} · {title}", fill="#9E1B32", font=font_body)
+            draw.text((306, y + 42), body[:64], fill="#1F2937", font=font_small)
+            draw.text((306, y + 66), body[64:128], fill="#4B5563", font=font_small)
+            y += 118
+
+        ocr_state = "OCR 반영 완료" if extracted_text else "OCR 대기 중"
+        draw.text((36, h - 46), f"PPT 미리보기 · {ocr_state}", fill="#E5E7EB", font=font_small)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def make_excel(df: pd.DataFrame, workflow: str, prompt_text: str, extracted_text: str) -> bytes:
@@ -382,7 +526,11 @@ def make_pptx(workflow: str, prompt_text: str, df: pd.DataFrame, extracted_text:
 def generate_keyword_reply(user_msg: str, workflow: str, chosen_fmt: str, extracted_text: str) -> str:
     msg = user_msg.strip()
     lower = msg.lower()
-    ocr_status = "OCR 텍스트가 반영되어 있습니다." if extracted_text else "아직 업로드된 OCR 텍스트가 없어 기본 무역보험 틀로 구성했습니다."
+    ocr_status = (
+        "OCR 텍스트가 반영되어 있습니다."
+        if extracted_text
+        else "아직 업로드된 OCR 텍스트가 없어 기본 무역보험 틀로 구성했습니다."
+    )
 
     if any(k in lower for k in ["도움", "사용법", "뭐 할 수", "가이드"]):
         return (
@@ -512,49 +660,49 @@ with col_preview:
     )
     st.session_state.selected_format = chosen_fmt
 
-    st.markdown('<div class="preview-card">', unsafe_allow_html=True)
-    st.markdown(
-        f'<span class="doc-badge">{selected_workflow} · {chosen_fmt}</span>'
-        f'<div class="doc-title">{COMPANY_NAME} {AGENT_NAME} 표준 틀 미리보기</div>'
-        f'<div class="doc-meta">요청: {st.session_state.last_prompt}</div>',
-        unsafe_allow_html=True,
+    preview_png = render_preview_image(
+        chosen_fmt,
+        selected_workflow,
+        st.session_state.last_prompt,
+        df.to_dict(orient="records"),
+        list(df.columns),
+        sections,
+        extracted_text,
+    )
+    st.image(
+        preview_png,
+        use_container_width=True,
+        caption=f"{selected_workflow} · {chosen_fmt} 산출물 미리보기",
     )
 
     if chosen_fmt == "Excel 형식":
-        st.dataframe(df, use_container_width=True, hide_index=True)
-        st.caption(f"포함 시트: 무역보험_표, 표준양식_요약, OCR_원문 ({len(extracted_text)}자 반영)")
         dl_bytes = make_excel(df, selected_workflow, st.session_state.last_prompt, extracted_text)
         dl_name = f"{COMPANY_NAME}_{AGENT_NAME}_{selected_workflow}.xlsx"
         dl_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         footer_text = "해당 파일은 Excel에서 열 수 있습니다. 데이터 표 생성 업무에 추천드립니다."
     elif chosen_fmt == "Word 형식":
-        for title, body in sections:
-            st.markdown(f"<div class='slide-box'><b>{title}</b><br>{body}</div>", unsafe_allow_html=True)
-        if extracted_text:
-            st.caption(f"OCR 발췌: {extracted_text[:240]}...")
         dl_bytes = make_docx(selected_workflow, st.session_state.last_prompt, extracted_text, df)
         dl_name = f"{COMPANY_NAME}_{AGENT_NAME}_{selected_workflow}.docx"
         dl_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         footer_text = "해당 파일은 Word에서 열 수 있습니다. 보고서 자동 작성, 서류 접수 업무에 추천드립니다."
     else:
-        for idx, (title, body) in enumerate(sections, start=1):
-            st.markdown(
-                f"<div class='slide-box'><b>슬라이드 {idx} · {title}</b><br>{body[:180]}</div>",
-                unsafe_allow_html=True,
-            )
-        st.caption(f"OCR 반영 상태: {'완료' if extracted_text else '대기(샘플 기준)'}")
         dl_bytes = make_pptx(selected_workflow, st.session_state.last_prompt, df, extracted_text)
         dl_name = f"{COMPANY_NAME}_{AGENT_NAME}_{selected_workflow}.pptx"
         dl_mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         footer_text = "해당 파일은 PPT에서 열 수 있습니다. 보고서 자동 작성 업무에 추천드립니다."
-    st.markdown("</div>", unsafe_allow_html=True)
 
     st.markdown(f'<div class="footer-note">{footer_text}</div>', unsafe_allow_html=True)
     st.write("")
 
     c1, c2 = st.columns([1.2, 1.0])
     with c1:
-        st.download_button("다운로드", data=dl_bytes, file_name=dl_name, mime=dl_mime, use_container_width=True)
+        st.download_button(
+            "다운로드",
+            data=dl_bytes,
+            file_name=dl_name,
+            mime=dl_mime,
+            use_container_width=True,
+        )
     with c2:
         if selected_workflow == "서류 접수":
             st.markdown('<div class="submit-btn">', unsafe_allow_html=True)
