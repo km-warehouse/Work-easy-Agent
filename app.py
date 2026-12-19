@@ -144,6 +144,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+
 def run_ocr_on_image(raw_bytes: bytes, lang: str = "kor+eng") -> str:
     img = Image.open(io.BytesIO(raw_bytes))
     img = ImageOps.exif_transpose(img).convert("L")
@@ -154,6 +155,13 @@ def run_ocr_on_image(raw_bytes: bytes, lang: str = "kor+eng") -> str:
 
     config = "--oem 3 --psm 6"
     return pytesseract.image_to_string(img, lang=lang, config=config).strip()
+
+
+@st.cache_data(show_spinner=False)
+def cached_ocr_on_image(file_name: str, raw_bytes: bytes, lang: str = "kor+eng") -> str:
+    return run_ocr_on_image(raw_bytes, lang=lang)
+
+
 def extract_files(files) -> tuple[str, list[dict]]:
     summaries, chunks = [], []
     for f in files or []:
@@ -185,7 +193,7 @@ def extract_files(files) -> tuple[str, list[dict]]:
             elif name.endswith((".png", ".jpg", ".jpeg")):
                 ocr_lang = st.session_state.get("ocr_lang", "kor+eng")
                 try:
-                    ocr_text = run_ocr_on_image(raw, lang=ocr_lang)
+                    ocr_text = cached_ocr_on_image(f.name, raw, lang=ocr_lang)
                     text = ocr_text if ocr_text else f"[OCR 결과 없음: {f.name}]"
                 except pytesseract.TesseractNotFoundError:
                     text = f"[Tesseract 미설치: packages.txt 확인 필요 ({f.name})]"
@@ -245,7 +253,7 @@ def make_docx(workflow: str, prompt_text: str, extracted_text: str, df: pd.DataF
     return buf.getvalue()
 
 
-def make_pptx(workflow: str, prompt_text: str, df: pd.DataFrame) -> bytes:
+def make_pptx(workflow: str, prompt_text: str, df: pd.DataFrame, extracted_text: str = "") -> bytes:
     prs = Presentation()
     s1 = prs.slides.add_slide(prs.slide_layouts[0])
     s1.shapes.title.text = f"{AGENT_NAME} - {workflow}"
@@ -256,6 +264,9 @@ def make_pptx(workflow: str, prompt_text: str, df: pd.DataFrame) -> bytes:
     tf.text = f"요청: {prompt_text}"
     p = tf.add_paragraph()
     p.text = f"합계: {int(df['산출액(원)'].sum()):,}원"
+    if extracted_text:
+        p2 = tf.add_paragraph()
+        p2.text = f"추출 텍스트 요약: {extracted_text[:300]}"
     buf = io.BytesIO()
     prs.save(buf)
     return buf.getvalue()
@@ -302,6 +313,7 @@ with st.sidebar:
         key="ocr_lang",
         help="한글+영문 혼합 서류는 kor+eng 권장",
     )
+
 extracted_text, summaries = extract_files(uploaded_files)
 df = build_table(st.session_state.last_prompt, extracted_text)
 
@@ -311,6 +323,9 @@ with col_chat:
     st.subheader("챗봇 프롬프트 및 수정 요청")
     if summaries:
         st.dataframe(pd.DataFrame(summaries), use_container_width=True, hide_index=True)
+    if extracted_text:
+        with st.expander("추출된 OCR·문서 텍스트 확인"):
+            st.text_area("추출 결과", extracted_text, height=140, label_visibility="collapsed")
 
     chat_area = st.container(height=340, border=True)
     with chat_area:
@@ -370,7 +385,7 @@ with col_preview:
             f"<div style='margin-top:8px;'><b>산출액 합계:</b> {int(df['산출액(원)'].sum()):,}원</div>",
             unsafe_allow_html=True,
         )
-        dl_bytes = make_pptx(selected_workflow, st.session_state.last_prompt, df)
+        dl_bytes = make_pptx(selected_workflow, st.session_state.last_prompt, df, extracted_text)
         dl_name = f"{COMPANY_NAME}_{AGENT_NAME}.pptx"
         dl_mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         footer_text = "해당 파일은 PPT에서 열 수 있습니다. 보고서 자동 작성 업무에 추천드립니다."
